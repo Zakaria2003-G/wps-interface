@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <title>Serveur PyWPS – Traitements géospatiaux</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background: #f5f7fa;
+      margin: 0;
+      padding: 40px;
+      color: #0f172a;
+    }
+    .container {
+      max-width: 900px;
+      margin: 0 auto;
+      background: #fff;
+      border-radius: 14px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+      padding: 40px;
+    }
+    h1 {
+      text-align: center;
+      color: #004c7e;
+      margin-bottom: 30px;
+    }
+    label {
+      font-weight: 600;
+      margin-top: 12px;
+      display: block;
+    }
+    input, select {
+      width: 100%;
+      padding: 10px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      margin-top: 6px;
+      font-size: 15px;
+    }
+    button {
+      width: 100%;
+      background: #007bff;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 12px;
+      margin-top: 25px;
+      font-weight: 600;
+      font-size: 16px;
+      cursor: pointer;
+      transition: 0.2s;
+    }
+    button:hover { background: #0056b3; }
+    .result {
+      margin-top: 25px;
+      background: #f1f5f9;
+      border-radius: 10px;
+      padding: 16px;
+      font-size: 15px;
+      white-space: pre-wrap;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 15px;
+    }
+    th, td {
+      padding: 10px;
+      border-bottom: 1px solid #e2e8f0;
+      text-align: center;
+    }
+    th {
+      background: #e0f2fe;
+      color: #0369a1;
+    }
+    .stat-box {
+      display: flex;
+      justify-content: space-around;
+      background: #e0f2fe;
+      border-radius: 10px;
+      padding: 12px;
+      margin-top: 10px;
+    }
+    .stat-item { text-align: center; flex: 1; }
+    .stat-item h4 { margin: 0; color: #0369a1; }
+    .stat-item p { margin: 4px 0 0; font-size: 18px; font-weight: bold; }
+    #map {
+      height: 400px;
+      width: 100%;
+      margin-top: 20px;
+      border-radius: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>🌍 Serveur PyWPS – Traitements géospatiaux</h1>
+
+    <!-- 1. Fichier -->
+    <label>1️⃣ Charger un fichier GeoJSON :</label>
+<input type="file" id="fileInput" accept=".geojson,.shp,.zip,.gpkg,.kml,.csv">
+
+    <!-- 2. Choix du processus -->
+    <label>2️⃣ Choisir un processus :</label>
+    <select id="processSelect">
+      <option value="population_stats">Statistiques de population</option>
+      <option value="region_area">Surface et densité d’une région</option>
+      <option value="comparaison_regions">Comparaison entre deux régions</option>
+    </select>
+
+    <!-- 3. Paramètres -->
+    <div id="paramContainer">
+      <label>3️⃣ Paramètre (Top N régions) :</label>
+      <input type="text" id="paramInput" value="5">
+    </div>
+
+    <div id="regionParam" style="display:none;">
+      <label>🗺️ ID de la région :</label>
+      <input type="text" id="regionId" placeholder="Ex: 1">
+    </div>
+
+    <div id="compareParams" style="display:none;">
+      <label>🗺️ ID de la première région :</label>
+      <input type="text" id="region1" placeholder="Ex: 1">
+      <label>🗺️ ID de la deuxième région :</label>
+      <input type="text" id="region2" placeholder="Ex: 6">
+    </div>
+
+    <button id="executeBtn">🚀 Exécuter le traitement</button>
+
+    <h3>Résultat :</h3>
+    <div id="result" class="result">Le résultat apparaîtra ici...</div>
+    <div id="map"></div>
+  </div>
+
+  <script>
+    const processSelect = document.getElementById("processSelect");
+    const paramContainer = document.getElementById("paramContainer");
+    const regionParam = document.getElementById("regionParam");
+    const compareParams = document.getElementById("compareParams");
+    const resultDiv = document.getElementById("result");
+
+    let map = L.map('map').setView([31.7, -7.1], 5.5);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '© OpenStreetMap contributors'
+    }).addTo(map);
+    let geoLayer = null;
+
+    // Afficher les bons champs selon le processus
+    processSelect.addEventListener("change", () => {
+      const val = processSelect.value;
+      paramContainer.style.display = (val === "population_stats") ? "block" : "none";
+      regionParam.style.display = (val === "region_area") ? "block" : "none";
+      compareParams.style.display = (val === "comparaison_regions") ? "block" : "none";
+    });
+
+    document.getElementById("executeBtn").addEventListener("click", async () => {
+      const process = processSelect.value;
+      let url = "http://localhost:5000/wps?service=WPS&request=Execute&version=1.0.0";
+
+      if (process === "population_stats") {
+        const n = document.getElementById("paramInput").value;
+        url += `&identifier=${process}&DataInputs=top_n=${n}`;
+      } 
+      else if (process === "region_area") {
+        const id = document.getElementById("regionId").value;
+        if (!id) return alert("Veuillez saisir un code de région !");
+        url += `&identifier=${process}&DataInputs=region_id=${id}`;
+      } 
+      else if (process === "comparaison_regions") {
+        const id1 = document.getElementById("region1").value;
+        const id2 = document.getElementById("region2").value;
+        if (!id1 || !id2) return alert("Veuillez saisir les deux codes de régions !");
+        url += `&identifier=${process}&DataInputs=region_id_1=${id1};region_id_2=${id2}`;
+      }
+
+      resultDiv.innerHTML = "⏳ Exécution en cours...";
+
+      try {
+        const res = await fetch(url);
+        const xml = await res.text();
+        const jsonMatch = xml.match(/{[\s\S]*}/);
+        if (jsonMatch) {
+          const json = JSON.parse(jsonMatch[0]);
+          renderResult(process, json);
+          updateMap(process, json);
+        } else {
+          resultDiv.textContent = xml;
+        }
+      } catch (e) {
+        resultDiv.textContent = "❌ Erreur : " + e.message;
+      }
+    });
+
+    // 🎨 Affichage lisible selon le processus
+    function renderResult(process, data) {
+      if (process === "comparaison_regions") {
+        resultDiv.innerHTML = `
+          <table>
+            <tr><th>Indicateur</th><th>${data.region_1.nom_region}</th><th>${data.region_2.nom_region}</th></tr>
+            <tr><td>Superficie (km²)</td><td>${data.region_1.superficie_km2}</td><td>${data.region_2.superficie_km2}</td></tr>
+            <tr><td>Population</td><td>${data.region_1.population}</td><td>${data.region_2.population}</td></tr>
+            <tr><td>Densité (hab/km²)</td><td>${data.region_1.densite_hab_km2}</td><td>${data.region_2.densite_hab_km2}</td></tr>
+          </table>
+          <p><strong>🏆 Région la plus grande :</strong> ${data.comparaison.plus_grande_superficie}</p>
+          <p><strong>👥 Région la plus peuplée :</strong> ${data.comparaison.plus_peuplee}</p>
+          <p><strong>📈 Région la plus dense :</strong> ${data.comparaison.plus_dense}</p>
+        `;
+      } 
+      else if (process === "region_area") {
+        resultDiv.innerHTML = `
+          <div class="stat-box">
+            <div class="stat-item"><h4>🏙️ Région</h4><p>${data.nom_region}</p></div>
+            <div class="stat-item"><h4>📏 Superficie</h4><p>${data.superficie_km2} km²</p></div>
+            <div class="stat-item"><h4>👥 Population</h4><p>${data.population_totale}</p></div>
+            <div class="stat-item"><h4>📊 Densité</h4><p>${data.densite_hab_km2} hab/km²</p></div>
+          </div>
+        `;
+      } 
+      else if (process === "population_stats") {
+        const rows = data.top_regions.map(r => 
+          `<tr><td>${r.nom}</td><td>${r.population.toLocaleString()}</td></tr>`
+        ).join("");
+        resultDiv.innerHTML = `
+          <div class="stat-box">
+            <div class="stat-item"><h4>🏙️ Total régions</h4><p>${data.regions_totales}</p></div>
+            <div class="stat-item"><h4>👥 Population totale</h4><p>${data.population_totale.toLocaleString()}</p></div>
+            <div class="stat-item"><h4>📈 Moyenne</h4><p>${Math.round(data.population_moyenne).toLocaleString()}</p></div>
+          </div>
+          <h4 style="margin-top:15px;">🏆 Top ${data.top_regions.length} régions les plus peuplées :</h4>
+          <table><tr><th>Région</th><th>Population</th></tr>${rows}</table>
+        `;
+      }
+    }
+
+    // 🗺️ Mise à jour de la carte
+    async function updateMap(process, data) {
+      if (geoLayer) map.removeLayer(geoLayer);
+      const file = document.getElementById("fileInput").files[0];
+      if (!file) return;
+      const text = await file.text();
+      const geojson = JSON.parse(text);
+
+      geoLayer = L.geoJSON(geojson, {
+        style: (feature) => {
+          const code = feature.properties.CODE_REGIO;
+          if (process === "region_area" && code == data.region_id) return { color: "#007bff", weight: 2, fillColor: "#93c5fd", fillOpacity: 0.6 };
+          if (process === "comparaison_regions") {
+            if (code == data.region_1.code) return { color: "blue", weight: 2, fillColor: "#60a5fa", fillOpacity: 0.6 };
+            if (code == data.region_2.code) return { color: "red", weight: 2, fillColor: "#f87171", fillOpacity: 0.6 };
+          }
+          if (process === "population_stats") {
+            const pop = feature.properties[" Populatio"] || 0;
+            const color = pop > 7000000 ? "#b91c1c" : pop > 4000000 ? "#f97316" : "#60a5fa";
+            return { color, weight: 1, fillOpacity: 0.6, fillColor: color };
+          }
+          return { color: "#94a3b8", weight: 1 };
+        },
+        onEachFeature: (f, l) => l.bindTooltip(f.properties.nom_region)
+      }).addTo(map);
+      map.fitBounds(geoLayer.getBounds());
+    }
+  </script>
+</body>
+</html>
